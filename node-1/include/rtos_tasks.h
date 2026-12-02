@@ -5,5 +5,6 @@
 
 void initRtosObjectsAndTasks();
 void triggerStartRecording(const RecordCommand& cmd);
+void triggerStopRecording();
 
 #endif

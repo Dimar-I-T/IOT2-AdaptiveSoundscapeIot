@@ -37,9 +37,17 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
         handleTelemetryFromNode1(db, status, recommend);
     }
+    else if (topicStr == TOPIC_CMD_RECORD) {
+        const char* action = doc["action"] | "";
+        const char* sound = doc["sound"] | "";
+        if (strcmp(action, "start_record") == 0 && sound[0] != '\0') {
+            handleActiveSoundUpdate(sound);
+        }
+    }
     else if (topicStr == TOPIC_STATUS) {
         const char* status = doc["status"] | "monitoring";
         int progress = doc["progress_s"] | 0;
+        const char* sound = doc["sound"] | "";
         printStr("Status Node 1 [" + String(status) + "] progress=" + String(progress) + "s");
 
         if (strcmp(status, "recording") == 0 || strcmp(status, "uploading") == 0) {
@@ -48,10 +56,14 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
             node1Busy = false;
         }
 
-        handleStatusFromNode1(status, progress);
+        handleStatusFromNode1(status, progress, sound);
     }
     else if (topicStr == TOPIC_RESULT_READY) {
         node1Busy = false;
+        const char* reqSound = doc["requested_sound"] | "";
+        if (reqSound[0] != '\0') {
+            handleActiveSoundUpdate(reqSound);
+        }
         printStr("Hasil Sound Mask diterima dari Node 1 / Backend!");
         handleResultReadyFromNode1();
     }
@@ -72,7 +84,7 @@ void initNetwork() {
 
     mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
     mqttClient.setCallback(mqttCallback);
-    mqttClient.setBufferSize(1024);
+    mqttClient.setBufferSize(8192);
     mqttClient.setSocketTimeout(3); 
 }
 
@@ -92,6 +104,7 @@ bool maintainMqttConnection() {
                 printStr("MQTT Node 2 Terhubung!");
                 mqttClient.subscribe(TOPIC_TELEMETRY);
                 mqttClient.subscribe(TOPIC_STATUS);
+                mqttClient.subscribe(TOPIC_CMD_RECORD);
                 mqttClient.subscribe(TOPIC_RESULT_READY);
             } else {
                 printStr("Gagal konek MQTT, rc=" + String(mqttClient.state()));
