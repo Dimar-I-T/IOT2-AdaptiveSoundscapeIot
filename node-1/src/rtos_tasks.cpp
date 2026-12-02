@@ -4,6 +4,7 @@
 #include "network_comms.h"
 #include <esp_wifi.h>
 #include <esp_sleep.h>
+#include <ArduinoJson.h>
 
 // modul 1 & 2
 static TaskHandle_t hAudioTask = NULL;
@@ -70,9 +71,23 @@ void triggerStartRecording(const RecordCommand& cmd) {
         xSemaphoreGive(psramMutex);
 
         xTimerStart(timerRecord30s, 0);
-        publishNodeStatus("recording", 0);
+        publishNodeStatus("recording", 0, cmd.sound);
         printStr("MULAI REKAM 30 DETIK | Sound: " + String(cmd.sound));
     }
+}
+
+void triggerStopRecording() {
+    if (currentState != STATE_RECORDING) {
+        return;
+    }
+    if (recordElapsedSec < 2) {
+        printStr("Rekaman belum mencapai 2 detik, tunggu sebentar sebelum berhenti.");
+        return;
+    }
+    printStr("Rekaman dihentikan manual pada detik ke-" + String(recordElapsedSec) + ". Melanjutkan ke upload...");
+    xTimerStop(timerRecord30s, 0);
+    currentState = STATE_UPLOADING;
+    xSemaphoreGive(recordDoneSemaphore);
 }
 
 // task 1 audio i2s dan power management
@@ -160,7 +175,7 @@ void mqttTask(void* par) {
             if (recordElapsedSec != lastSentProgress) {
                 lastSentProgress = recordElapsedSec;
                 printStr("Merekam... " + String(recordElapsedSec) + "/30 detik");
-                publishNodeStatus("recording", recordElapsedSec);
+                publishNodeStatus("recording", recordElapsedSec, activeRecordCmd.sound);
             }
         }
 
@@ -175,9 +190,10 @@ void httpUploadTask(void* par) {
     fori {
         if (xSemaphoreTake(recordDoneSemaphore, portMAX_DELAY) == pdTRUE) {
             digitalWrite(LED_RED_PIN, LOW);
-            printStr("Rekaman 30 detik selesai! Menangguhkan MqttTask sementara upload...");
+            int finalSec = recordElapsedSec;
+            printStr("Rekaman selesai (" + String(finalSec) + "s)! Menangguhkan MqttTask sementara upload...");
 
-            publishNodeStatus("uploading", 30);
+            publishNodeStatus("uploading", finalSec, activeRecordCmd.sound);
             vTaskDelay(ms(50));
             vTaskSuspend(hMqttTask);
 
@@ -195,11 +211,18 @@ void httpUploadTask(void* par) {
 
             if (uploadSuccess) {
                 printStr("Sukses! Mengirim hasil analisis & R2 URL ke Web & Node 2...");
-                publishNodeStatus("ready", 30);
-                publishAnalysisResult(backendJsonResponse);
+                publishNodeStatus("ready", finalSec, activeRecordCmd.sound);
+                publishAnalysisResult(backendJsonResponse, activeRecordCmd.sound);
             } else {
-                printStr("Upload gagal (Detail: " + backendJsonResponse + "). Kembali ke monitoring.");
-                publishNodeStatus("error", 0);
+                String errMsg = "Failed to analyze audio from Node 1.";
+                JsonDocument errDoc;
+                if (deserializeJson(errDoc, backendJsonResponse) == DeserializationError::Ok && errDoc["message"].is<const char*>()) {
+                    errMsg = errDoc["message"].as<String>();
+                } else if (backendJsonResponse.length() > 0 && backendJsonResponse.length() < 160) {
+                    errMsg = backendJsonResponse;
+                }
+                printStr("Upload gagal (Detail: " + errMsg + "). Kembali ke monitoring.");
+                publishNodeStatus("error", 0, activeRecordCmd.sound, errMsg.c_str());
             }
 
             setCpuFrequencyMhz(80);

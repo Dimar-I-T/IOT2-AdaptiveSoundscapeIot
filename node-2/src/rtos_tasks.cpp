@@ -78,9 +78,21 @@ void handleTelemetryFromNode1(float db, const char* status, bool recommendMask) 
     }
 }
 
-void handleStatusFromNode1(const char* status, int progressSec) {
+void handleActiveSoundUpdate(const char* soundProfile) {
+    if (soundProfile == nullptr || soundProfile[0] == '\0') return;
+    if (xSemaphoreTake(i2cStateMutex, ms(50)) == pdTRUE) {
+        strlcpy(sharedState.activeSound, soundProfile, sizeof(sharedState.activeSound));
+        xQueueSend(displayQueue, &sharedState, 0);
+        xSemaphoreGive(i2cStateMutex);
+    }
+}
+
+void handleStatusFromNode1(const char* status, int progressSec, const char* soundProfile) {
     if (xSemaphoreTake(i2cStateMutex, ms(50)) == pdTRUE) {
         xTimerReset(timerIdleDeepSleep, 0);
+        if (soundProfile != nullptr && soundProfile[0] != '\0') {
+            strlcpy(sharedState.activeSound, soundProfile, sizeof(sharedState.activeSound));
+        }
         String st = String(status);
 
         if (st == "recording") {

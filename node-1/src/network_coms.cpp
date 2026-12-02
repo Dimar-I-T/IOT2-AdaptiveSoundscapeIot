@@ -21,12 +21,17 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     if (String(topic) == TOPIC_CMD_RECORD) {
         JsonDocument doc;
         DeserializationError err = deserializeJson(doc, msg);
-        if (!err && doc["action"] == "start_record") {
-            RecordCommand cmd;
-            strlcpy(cmd.sound, doc["sound"] | "default", sizeof(cmd.sound));
-            cmd.textureMix = doc["texture_mix"] | 0.8f;
-            cmd.whiten = doc["whiten"] | 1;
-            triggerStartRecording(cmd);
+        if (!err) {
+            const char* action = doc["action"] | "";
+            if (strcmp(action, "start_record") == 0) {
+                RecordCommand cmd;
+                strlcpy(cmd.sound, doc["sound"] | "default", sizeof(cmd.sound));
+                cmd.textureMix = doc["texture_mix"] | 0.8f;
+                cmd.whiten = doc["whiten"] | 1;
+                triggerStartRecording(cmd);
+            } else if (strcmp(action, "stop_record") == 0) {
+                triggerStopRecording();
+            }
         }
     }
 }
@@ -46,7 +51,8 @@ void initNetwork() {
 
     mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
     mqttClient.setCallback(mqttCallback);
-    mqttClient.setBufferSize(4096);
+    mqttClient.setBufferSize(8192);
+    mqttClient.setKeepAlive(60);
 }
 
 void maintainMqttConnection() {
@@ -86,9 +92,9 @@ void publishTelemetry(const TelemetryData& data) {
     mqttClient.publish(TOPIC_TELEMETRY, buffer);
 }
 
-void publishNodeStatus(const char* statusMsg, int progressSec) {
+void publishNodeStatus(const char* statusMsg, int progressSec, const char* soundProfile, const char* errorMsg) {
     unsigned long waitStart = millis();
-    while (!mqttClient.connected() && (millis() - waitStart < 3000)) {
+    while (!mqttClient.connected() && (millis() - waitStart < 5000)) {
         vTaskDelay(ms(100));
     }
 
@@ -100,29 +106,65 @@ void publishNodeStatus(const char* statusMsg, int progressSec) {
     doc["device_id"] = MQTT_CLIENT_ID;
     doc["status"] = statusMsg;
     doc["progress_s"] = progressSec;
+    if (soundProfile != nullptr && soundProfile[0] != '\0') {
+        doc["sound"] = soundProfile;
+    }
+    if (errorMsg != nullptr && errorMsg[0] != '\0') {
+        doc["message"] = errorMsg;
+    }
 
-    char buffer[192];
+    char buffer[512];
     serializeJson(doc, buffer);
     mqttClient.publish(TOPIC_STATUS, buffer);
 }
 
-void publishAnalysisResult(const String& jsonPayload) {
+static String extractCleanJson(const String& rawBody) {
+    int firstBrace = rawBody.indexOf('{');
+    int lastBrace = rawBody.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+        return rawBody.substring(firstBrace, lastBrace + 1);
+    }
+    return rawBody;
+}
+
+void publishAnalysisResult(const String& jsonPayload, const char* soundProfile) {
+    unsigned long waitStart = millis();
+    while (!mqttClient.connected() && (millis() - waitStart < 8000)) {
+        vTaskDelay(ms(100));
+    }
+
     if (!mqttClient.connected()) {
+        printStr("ERROR: MQTT masih terputus, gagal publish hasil analisis!");
         return;
     }
 
-    bool ok = mqttClient.publish(TOPIC_RESULT_READY, jsonPayload.c_str());
-    printStr(ok ? "Hasil Sound Mask berhasil dipublish ke MQTT!" : "Gagal publish hasil ke MQTT!");
+    String cleanJson = extractCleanJson(jsonPayload);
+    String payloadToSend = cleanJson;
+
+    if (soundProfile != nullptr && soundProfile[0] != '\0') {
+        JsonDocument doc;
+        DeserializationError err = deserializeJson(doc, cleanJson);
+        if (!err) {
+            doc["requested_sound"] = soundProfile;
+            doc["device_id"] = MQTT_CLIENT_ID;
+            payloadToSend = "";
+            serializeJson(doc, payloadToSend);
+        }
+    }
+
+    bool ok = mqttClient.publish(TOPIC_RESULT_READY, payloadToSend.c_str());
+    printStr(ok ? "Hasil Sound Mask berhasil dipublish ke MQTT!" : "Gagal publish hasil ke MQTT (cek ukuran buffer)!");
 }
 
 bool uploadWavToBackend(const RecordCommand& cmd, String& responseJson) {
     WiFiClientSecure secureClient;
     secureClient.setInsecure();
-    secureClient.setTimeout(30);
+    secureClient.setTimeout(60);
 
     printStr("Menghubungkan HTTPS ke " + String(API_HOST) + "...");
     if (!secureClient.connect(API_HOST, API_PORT)) {
         printStr("ERROR: Koneksi HTTPS ke Vercel gagal!");
+        responseJson = "Failed to connect to analysis backend over HTTPS.";
         return false;
     }
 
@@ -161,6 +203,7 @@ bool uploadWavToBackend(const RecordCommand& cmd, String& responseJson) {
         if (written == 0) {
             printStr("ERROR: Terputus saat streaming WAV!");
             secureClient.stop();
+            responseJson = "Connection dropped while streaming WAV audio.";
             return false;
         }
 
@@ -172,14 +215,17 @@ bool uploadWavToBackend(const RecordCommand& cmd, String& responseJson) {
     printStr("Upload selesai, menunggu respons STFT Analysis dari backend...");
 
     bool isBody = false;
+    bool isChunked = false;
     int httpCode = 0;
+    String rawBody = "";
     responseJson = "";
 
     unsigned long timeoutStart = millis();
     while (secureClient.connected() || secureClient.available()) {
-        if (millis() - timeoutStart > 30000) {
+        if (millis() - timeoutStart > 60000) {
             printStr("ERROR: Timeout menunggu respons backend!");
             secureClient.stop();
+            responseJson = "Backend analysis request timed out.";
             return false;
         }
 
@@ -189,11 +235,31 @@ bool uploadWavToBackend(const RecordCommand& cmd, String& responseJson) {
                 if (line.startsWith("HTTP/1.")) {
                     httpCode = line.substring(9, 12).toInt();
                 }
-                if (line == "\r") {
+                String lowerLine = line;
+                lowerLine.toLowerCase();
+                if (lowerLine.indexOf("transfer-encoding:") >= 0 && lowerLine.indexOf("chunked") >= 0) {
+                    isChunked = true;
+                }
+                if (line == "\r" || line.length() == 0) {
                     isBody = true;
                 }
+            } else if (isChunked) {
+                String sizeLine = secureClient.readStringUntil('\n');
+                sizeLine.trim();
+                if (sizeLine.length() == 0) continue;
+                int chunkSize = (int)strtol(sizeLine.c_str(), NULL, 16);
+                if (chunkSize <= 0) break;
+                int remaining = chunkSize;
+                while (remaining > 0 && (secureClient.connected() || secureClient.available())) {
+                    if (secureClient.available()) {
+                        rawBody += (char)secureClient.read();
+                        remaining--;
+                    } else {
+                        vTaskDelay(ms(1));
+                    }
+                }
             } else {
-                responseJson += secureClient.readString();
+                rawBody += secureClient.readString();
             }
         }
 
@@ -201,6 +267,7 @@ bool uploadWavToBackend(const RecordCommand& cmd, String& responseJson) {
     }
 
     secureClient.stop();
+    responseJson = extractCleanJson(rawBody);
 
     printStr("HTTP Response Code: " + String(httpCode));
     if (httpCode >= 400) {
