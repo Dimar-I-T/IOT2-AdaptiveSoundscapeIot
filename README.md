@@ -60,11 +60,13 @@
    - `soundmask_kel02/command/record` delivers start triggers along with target sound profile parameters such as `rain_real`, texture mix ratio, and spectral whitening flags.
    - `soundmask_kel02/result/ready` notifies subscribers when the cloud backend finishes spectral processing.
 
-   ### Deployment URLs
-    - Frontend Prod: https://adaptive-soundscape-fe.vercel.app/
-    - Frontend Code: https://github.com/naufalthecodemaker/adaptive-soundscape-fe
-    - Backend: https://adaptive-soundscape-api.vercel.app/
-    - Backend Code: https://github.com/Dimar-I-T/adaptive-soundscape-api
+   ### Deployment & Deliverables
+    - **Final Project Report (PDF):** [Final Project Report IoT - Group 2 - Adaptive Soundscape and Sound Masking System.pdf](./Final%20Project%20Report%20IoT%20-%20Group%202%20-%20Adaptive%20Soundscape%20and%20Sound%20Masking%20System.pdf)
+    - **Web Dashboard (Production, Next.js 16 / React 19):** https://adaptive-soundscape-fe.vercel.app/
+    - **Frontend Repository:** https://github.com/naufalthecodemaker/adaptive-soundscape-fe
+    - **Cloud Backend (Production, FastAPI / STFT / Cloudflare R2 / PostgreSQL):** https://adaptive-soundscape-api.vercel.app/
+    - **Backend Repository:** https://github.com/Dimar-I-T/adaptive-soundscape-api
+    - **End-to-End Hardware & Dashboard Testing Video:** https://youtube.com/shorts/saK3C49JLSc?feature=share
 
 ## Testing and Evaluation
 
@@ -72,7 +74,27 @@
 
    - **Dual-Core Stability and Network Resilience:** Isolating network sockets onto Core 0 and assigning unique hardware-derived MQTT client identifiers eliminated task watchdog resets and prevented session collisions during extended operation.
    - **Acoustic Sensor Hardware and I2S Calibration:** Resolving physical header contact resistance through full pin soldering and configuring dual-slot I2S reception (`I2S_CHANNEL_FMT_RIGHT_LEFT` with active left-channel selection) eliminated zeroed sample frames on the ESP32-S3, yielding responsive real-time decibel telemetry across quiet, moderate, and noisy room states.
-   - **End-to-End Remote Trigger and Cloud Spectral Pipeline:** Pressing the physical button on Node 2 or triggering capture from the web dashboard reliably initiated a 30-second capture on Node 1, synchronized second-by-second progress onto both the Node 2 OLED display and web interface, completed the 1,323,044-byte HTTPS multipart WAV upload to the Vercel FastAPI backend (`HTTP 200`), and delivered STFT spectral parameters to drive adaptive sound masking playback.
+   - **End-to-End Remote Trigger and Cloud Spectral Pipeline:** Pressing the physical button on Node 2 or triggering capture from the web dashboard reliably initiated a 30-second capture on Node 1, synchronized second-by-second progress onto both the Node 2 OLED display and web interface, completed the 1,323,044-byte HTTPS multipart WAV upload to the Vercel FastAPI backend (`HTTP 200`), and delivered STFT spectral parameters to load a looping sound masking player in the browser.
+
+   ### Hardware Assembly & Verification Photos
+
+   All original breadboard hardware and live system state captures are stored in [`./photos/`](./photos):
+
+   | Hardware Node 1 (ESP32-S3 + INMP441) | Hardware Node 2 (ESP32 + OLED + LEDs + Buzzer + Button) |
+   | --- | --- |
+   | ![Node 1 Hardware](./photos/01_node1_hardware.jpg) | ![Node 2 Hardware](./photos/02_node2_hardware.jpg) |
+
+   | Web Dashboard Telemetry | Sound Mask Profile Controls |
+   | --- | --- |
+   | ![Dashboard Telemetry](./photos/03_dashboard_telemetry.jpg) | ![Dashboard Profiles](./photos/04_dashboard_profiles.jpg) |
+
+   | Quiet State Monitoring | Moderate / Noisy Alert | 30s Synchronized Recording |
+   | --- | --- | --- |
+   | ![Quiet State](./photos/05_state_quiet.jpg) | ![Moderate Noisy State](./photos/06_state_moderate_noisy.jpg) | ![Recording State](./photos/07_state_recording.jpg) |
+
+   | Analyzing State (Web UI) | Analyzing State (Node 2 OLED) | Sound Mask Ready (Web UI) | Sound Mask Ready (Node 2 OLED) |
+   | --- | --- | --- | --- |
+   | ![Analyzing Web](./photos/08_state_analyzing_web.jpg) | ![Analyzing OLED](./photos/09_state_analyzing_oled.jpg) | ![Ready Web](./photos/10_state_mask_ready_web.jpg) | ![Ready OLED](./photos/11_state_mask_ready_oled.jpg) |
 
 ## Conclusion
 
@@ -92,11 +114,11 @@
    1. Clone this repository to your local machine and open Visual Studio Code with the PlatformIO IDE extension installed.
 
       ```bash
-      git clone https://github.com/username/adaptive_soundmask.git
+      git clone https://github.com/Dimar-I-T/IOT2-AdaptiveSoundscapeIot.git
       ```
 
-   2. Open the `node1` folder first through **File** then **Open Folder** so PlatformIO recognizes `platformio.ini` at the project root.
-   3. Open `include/config.h` inside `node1` and set `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_BROKER`, and the four MQTT topic strings to match your network environment.
+   2. Open the `node-1` folder first through **File** then **Open Folder** so PlatformIO recognizes `platformio.ini` at the project root.
+   3. Open `include/config.h` inside `node-1` and set `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_BROKER`, and the four MQTT topic strings to match your network environment.
    4. Click the **Build** checkmark icon on the bottom PlatformIO toolbar. PlatformIO will automatically download all required dependencies including `PubSubClient` and `ArduinoJson`.
    5. Connect the ESP32 S3 board via USB and click **Upload** on the PlatformIO toolbar, then open the Serial Monitor at `115200` baud to verify WiFi connection, PSRAM allocation, and MQTT telemetry output.
-   6. Repeat the same open, configure, build, and upload sequence for the `node2` folder on the ESP32 WROOM 32 board, ensuring that `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_BROKER`, and all MQTT topics in `node2/include/config.h` match `node1` exactly.
+   6. Repeat the same open, configure, build, and upload sequence for the `node-2` folder on the ESP32 WROOM 32 board, ensuring that `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_BROKER`, and all MQTT topics in `node-2/include/config.h` match `node-1` exactly.
